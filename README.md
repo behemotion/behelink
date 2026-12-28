@@ -1,10 +1,10 @@
 # behelink
 
-Hosted NAT rendezvous service for the BEHEMOTION harness.
+Hosted NAT rendezvous service for the [BEHEMOTION](https://github.com/behemotion) harness.
 
 behelink answers exactly one question — *"where is server X reachable right
-now?"* — and gets out of the way. A client's self-hosted
-[behetask](https://github.com/behemotion/behetask)-server registers with
+now?"* — and gets out of the way. A client's self-hosted behetask-server
+(behetask is the BEHEMOTION task layer; it is not public yet) registers with
 behelink and heartbeats its current public `{ip, port}`; a behetask CLI
 anywhere resolves that address through behelink, then connects **directly** to
 the client's server.
@@ -21,17 +21,33 @@ BEHEMOTION operates one public instance by default —
 **https://link.behemotion.com** (see [`DEPLOY.md`](DEPLOY.md)); anyone can
 self-host their own behelink and point their deployment at it instead.
 
+## Install
+
+Python 3.12 or newer. behelink is on [PyPI](https://pypi.org/project/behelink/):
+
+```sh
+uv tool install behelink     # or: pip install behelink
+behelink                     # serves 127.0.0.1:47150, plus the UDP reflector on 0.0.0.0:47151
+```
+
+Everything is configured through `BEHELINK_*` environment variables
+(§ Configuration). [`DEPLOY.md`](DEPLOY.md) is the runbook of the public
+instance: a systemd user unit behind Caddy.
+
 ## Design
 
-The authoritative design spec:
+Design specs (the first is authoritative; the others amend it):
 
 - [`docs/superpowers/specs/2026-07-21-behelink-hosted-relay-design.md`](docs/superpowers/specs/2026-07-21-behelink-hosted-relay-design.md)
 - [`docs/superpowers/specs/2026-07-28-behelink-telegram-webhook-relay-design.md`](docs/superpowers/specs/2026-07-28-behelink-telegram-webhook-relay-design.md)
   — amends the above spec's "no data-plane relaying" Non-Goal
+- [`docs/superpowers/specs/2026-07-21-behelink-holepunch-signaling-design.md`](docs/superpowers/specs/2026-07-21-behelink-holepunch-signaling-design.md)
+  — hole-punch signaling and the UDP reflector
 
 Implementation plans:
 
 - [`docs/superpowers/plans/2026-07-21-behelink-service.md`](docs/superpowers/plans/2026-07-21-behelink-service.md)
+- [`docs/superpowers/plans/2026-07-21-behelink-holepunch-signaling.md`](docs/superpowers/plans/2026-07-21-behelink-holepunch-signaling.md)
 - [`docs/superpowers/plans/2026-07-28-behelink-telegram-webhook-relay.md`](docs/superpowers/plans/2026-07-28-behelink-telegram-webhook-relay.md)
 
 ## API
@@ -98,9 +114,9 @@ Env vars, `BEHELINK_` prefix:
 | `BEHELINK_HEARTBEAT_TTL_SECONDS` | `180` | staleness cutoff for resolution |
 | `BEHELINK_REGISTRATION_RATE_PER_HOUR` | `10` | per-IP `POST /v1/links` limit |
 | `BEHELINK_HOST` | `127.0.0.1` | listener bind (Caddy fronts it) |
-| `BEHELINK_PORT` | `47150` | listener port (umbrella port registry) |
+| `BEHELINK_PORT` | `47150` | listener port |
 | `BEHELINK_REFLECTOR_HOST` | `0.0.0.0` | UDP reflector bind (no Caddy in front — see `DEPLOY.md`) |
-| `BEHELINK_REFLECTOR_PORT` | `47151` | UDP reflector port (umbrella port registry) |
+| `BEHELINK_REFLECTOR_PORT` | `47151` | UDP reflector port |
 | `BEHELINK_REFLECTOR_RATE_PER_MINUTE` | `20` | per-source-IP reflector probe limit |
 | `BEHELINK_REFLECTOR_MAX_PAYLOAD_BYTES` | `512` | oversized probes are dropped, no reply |
 | `BEHELINK_REQUEST_CONNECT_RATE_PER_MINUTE` | `10` | per-resolve_token `:requestConnect` limit |
@@ -120,7 +136,7 @@ Env vars, `BEHELINK_` prefix:
 ```sh
 uv sync --extra dev
 uv run pytest
-uv run behelink      # serves 127.0.0.1:47150
+uv run behelink      # serves 127.0.0.1:47150, plus the UDP reflector on 0.0.0.0:47151
 ```
 
 Testing a client (behetask-server, a script, etc.) against a real public
@@ -152,3 +168,9 @@ instance instead of a local one? See
   registers its own webhook and validates the `X-Telegram-Bot-Api-Secret-Token`
   that behelink only stores opaquely, so a compromised behelink cannot forge
   updates behetask will accept.
+
+## License
+
+Apache License 2.0 — see [`LICENSE`](LICENSE). Apache 2.0 §4(d) requires the
+attribution notices in [`NOTICE`](NOTICE) to be reproduced in any redistribution
+or derivative work.

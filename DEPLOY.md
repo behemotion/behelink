@@ -151,6 +151,27 @@ release that changes the schema, take a backup first: `bash ~/apps/behelink-data
 A Caddyfile change: back up `/etc/caddy/Caddyfile`, edit, run the `caddy adapt` check above, then
 `sudo systemctl reload caddy`.
 
+## Releasing the package
+
+Separate from the deploy above: the hosted instance runs from a checkout, the
+package release is for everyone else (`pip install behelink`).
+
+1. Bump the **patch** version in `pyproject.toml` (minor/major needs the
+   owner's explicit OK), `uv lock`, land via the `land-clean` skill.
+2. Cut the annotated tag `vX.Y.Z` and push it.
+   `.github/workflows/release.yml` runs the tests, checks tag == version,
+   builds the sdist and the wheel, starts the installed wheel and calls
+   `/healthz`, creates the GitHub Release and uploads both files to PyPI.
+3. Verify: `gh release view vX.Y.Z`, then in a fresh venv
+   `uv pip install behelink==X.Y.Z`.
+
+One-time, before the first tag: a PyPI **trusted publisher** for project
+`behelink` (owner `behemotion`, repository `behelink`, workflow `release.yml`,
+environment `pypi`), added as a *pending* publisher while the project does not
+exist yet (pypi.org → Your account → Publishing), and a `pypi` environment in
+the GitHub repository settings. No token is stored anywhere. A PyPI upload is
+permanent: a bad version is yanked and the fix ships as the next patch.
+
 ## Verify
 
 ```sh
