@@ -1,0 +1,98 @@
+name: release
+
+# A pushed vX.Y.Z tag is a package release: the tests, the sdist and the wheel,
+# a smoke install outside the checkout, a GitHub Release with both artifacts and
+# the upload to PyPI. It does not touch the hosted instance; DEPLOY.md is the
+# runbook for that. Dispatched by hand it is a dry run: no Release, no upload.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: test & build (py3.12)
+    runs-on: ubuntu-latest
+    env:
+      UV_LOCKED: "1"  # fail on a stale uv.lock instead of silently re-resolving
+    steps:
+      # Actions are pinned to full commit SHAs: tags are mutable.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+        with:
+          python-version: "3.12"
+
+      - name: Sync dependencies
+        run: uv sync --extra dev
+
+      - name: Test
+        run: uv run pytest -q
+
+      - name: Version parity (tag vs pyproject)
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          test "${GITHUB_REF_NAME#v}" = "$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")"
+
+      - name: Build sdist + wheel
+        run: uv build --out-dir dist
+
+      # From the wheel alone, outside the checkout: the service starts, answers
+      # /healthz and reports the version of the package that was built.
+      - name: Smoke-test the built wheel
+        run: |
+          uv venv "$RUNNER_TEMP/smoke"
+          uv pip install --python "$RUNNER_TEMP/smoke" dist/behelink-*.whl
+          cd "$RUNNER_TEMP"
+          BEHELINK_DATABASE_PATH="$RUNNER_TEMP/smoke.db" BEHELINK_PORT=47150 \
+            smoke/bin/behelink & pid=$!
+          trap 'kill $pid' EXIT
+          for _ in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:47150/healthz && break
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:47150/healthz
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    # Scopes the OIDC claim of the PyPI trusted publisher; no protection rules.
+    environment: pypi
+    permissions:
+      contents: write   # the GitHub Release
+      id-token: write   # PyPI trusted publishing
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
+            && gh release upload "$GITHUB_REF_NAME" dist/* --clobber \
+            || gh release create "$GITHUB_REF_NAME" dist/* --verify-tag \
+                 --title "$GITHUB_REF_NAME" --generate-notes
+
+      - name: Publish to PyPI
+        # Trusted publishing (OIDC): no token anywhere; the publisher is
+        # registered on pypi.org (DEPLOY.md, Releasing the package).
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          skip-existing: true   # a re-run after a partial upload
